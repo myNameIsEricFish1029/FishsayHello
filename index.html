@@ -358,6 +358,13 @@ main { flex: 1; display: flex; overflow: hidden; }
   font-size:10px; padding:1px 6px; border-radius:4px; z-index:1;
 }
 .video-slot .rm-btn { display:flex; }
+.video-slot canvas.slot-bg { filter:blur(10px) brightness(.6); object-fit:cover; transform:scale(1.15); }
+.video-slot .slot-order {
+  position:absolute; left:4px; top:4px; background:var(--gold); color:#111; z-index:1;
+  font-size:11px; font-weight:700; padding:1px 7px; border-radius:10px;
+}
+.video-order-row { display:flex; align-items:center; gap:8px; flex-wrap:wrap; justify-content:center; flex-shrink:0; font-size:12px; color:rgba(255,255,255,.7); }
+.video-order-row button { padding:6px 12px; font-size:12px; }
 .video-slot.swap-selected { outline:3px solid var(--gold); outline-offset:-3px; }
 .video-progress { width:min(80vw, 360px); flex-shrink:0; text-align:center; font-size:12px; color:var(--text-dim); }
 .video-progress progress { width:100%; height:10px; accent-color:var(--gold); }
@@ -457,7 +464,7 @@ main { flex: 1; display: flex; overflow: hidden; }
     <circle cx="16" cy="16" r="4.5" fill="#f5c842"/>
     <circle cx="16" cy="16" r="2.5" fill="#0f0f13"/>
   </svg>
-  <div class="logo">拼貼寶 <span>Pokémon Collage Maker · v2.1 (Revision Date:12/26)</span></div>
+  <div class="logo">拼貼寶 <span>Pokémon Collage Maker · v2.2 (Revision Date:12/26)</span></div>
   <button class="sidebar-toggle" onclick="toggleSidebar()" title="設定">☰</button>
 </header>
 
@@ -657,15 +664,17 @@ main { flex: 1; display: flex; overflow: hidden; }
 
   <div class="edit-settings-row video-settings">
     <label>播放模式</label>
-    <select id="video-mode">
+    <select id="video-mode" onchange="videoOrderTaps=null; renderVideoStage()">
       <option value="sequence">① 依序播放（播完變黑，最後一起定格）</option>
       <option value="freeze">② 同時播放，播完定格</option>
       <option value="black">③ 同時播放，播完黑畫面</option>
+      <option value="seqreplay">④ 依序播放後，四格同時再播一輪</option>
     </select>
     <label>結尾停留（秒）</label>
     <input type="number" id="video-hold" min="0.5" max="30" step="0.5" value="2">
-    <label>格子比例</label>
-    <select id="video-ratio" onchange="renderVideoStage()">
+    <label>版面比例</label>
+    <select id="video-ratio" onchange="onVideoRatioChange()">
+      <option value="ig">IG 限動（1080×1920）</option>
       <option value="auto">自動（依第一部影片）</option>
       <option value="9:16">9:16</option>
       <option value="9:20">9:20</option>
@@ -677,6 +686,7 @@ main { flex: 1; display: flex; overflow: hidden; }
     <select id="video-fit" onchange="renderVideoStage()">
       <option value="cover">裁切填滿</option>
       <option value="contain">完整顯示（補黑邊）</option>
+      <option value="blur">完整顯示（模糊背景）</option>
     </select>
     <label>每格寬度</label>
     <select id="video-width">
@@ -689,12 +699,17 @@ main { flex: 1; display: flex; overflow: hidden; }
   <div class="gap-row">
     <label class="toggle-sw"><input type="checkbox" id="video-gap"><span class="sl"></span></label>
     <span class="toggle-label" style="color:rgba(255,255,255,.7);">格間距 4px</span>
-    <label class="toggle-sw"><input type="checkbox" id="video-swap" onchange="videoSwapFrom=null; renderVideoStage()"><span class="sl"></span></label>
+    <label class="toggle-sw"><input type="checkbox" id="video-swap" onchange="videoSwapFrom=null; videoOrderTaps=null; renderVideoStage()"><span class="sl"></span></label>
     <span class="toggle-label" style="color:rgba(255,255,255,.7);">🔀 交換模式</span>
   </div>
 
+  <div class="video-order-row" id="video-order-row">
+    <span id="video-order-text"></span>
+    <button class="exp-btn exp-btn-close" id="video-order-btn" onclick="toggleVideoOrder()">🔢 設定順序</button>
+  </div>
+
   <div class="video-stage" id="video-stage"></div>
-  <div class="export-tip">💡 點格子選影片（可一次選多部）。依序播放的順序是 1 → 2 → 3 → 4</div>
+  <div class="export-tip">💡 點格子選影片（可一次選多部）。模式 ①④ 可以自訂播放順序</div>
 
   <div class="video-progress" id="video-progress" style="display:none">
     <progress id="video-bar" max="1" value="0"></progress>
@@ -1735,6 +1750,8 @@ const SLOT_NAMES = ['左上', '右上', '左下', '右下'];
 let videoSlots = [null, null, null, null];  // {input, track, start, end, width, height, thumb}
 let videoPickIdx = 0;
 let videoSwapFrom = null;
+let videoOrder = [0, 1, 2, 3];  // cell positions, in sequential playback order
+let videoOrderTaps = null;      // cells tapped so far while the order is being set
 let videoBusy = false;    // exporting
 let videoLoading = false; // reading picked files
 let videoCancel = false;
@@ -1757,8 +1774,31 @@ function closeVideoMode() {
   document.getElementById('video-overlay').style.display = 'none';
 }
 
+function isSequential() {
+  const m = document.getElementById('video-mode').value;
+  return m === 'sequence' || m === 'seqreplay';
+}
+
+function onVideoRatioChange() {
+  const ig = document.getElementById('video-ratio').value === 'ig';
+  if (ig) document.getElementById('video-fit').value = 'blur';  // no cropping by default
+  document.getElementById('video-width').disabled = ig;          // IG size is fixed
+  renderVideoStage();
+}
+
+function toggleVideoOrder() {
+  if (videoBusy) return;
+  videoOrderTaps = videoOrderTaps ? null : [];
+  if (videoOrderTaps) {
+    document.getElementById('video-swap').checked = false;
+    videoSwapFrom = null;
+  }
+  renderVideoStage();
+}
+
 function videoCellRatio() {
   const v = document.getElementById('video-ratio').value;
+  if (v === 'ig') return [9, 16];
   if (v !== 'auto') return v.split(':').map(Number);
   const first = videoSlots.find(Boolean);
   return first ? [first.width, first.height] : [9, 16];
@@ -1776,12 +1816,24 @@ function renderVideoStage() {
   const swapping = document.getElementById('video-swap').checked;
   stage.innerHTML = '';
 
+  const sequential = isSequential();
+  document.getElementById('video-order-row').style.display = sequential ? '' : 'none';
+  document.getElementById('video-order-btn').textContent = videoOrderTaps ? '取消' : '🔢 設定順序';
+  document.getElementById('video-order-text').textContent = videoOrderTaps
+    ? `依播放順序點格子（已選 ${videoOrderTaps.length}/4）`
+    : '播放順序：' + videoOrder.map(i => SLOT_NAMES[i]).join(' → ');
+
   videoSlots.forEach((v, i) => {
     const el = document.createElement('div');
     el.className = 'video-slot' + (swapping && videoSwapFrom === i ? ' swap-selected' : '');
     el.style.aspectRatio = `${rw} / ${rh}`;
     if (v) {
-      v.thumb.style.objectFit = fit;
+      if (fit === 'blur') {
+        const bg = copyCanvas(v.thumb);
+        bg.className = 'slot-bg';
+        el.appendChild(bg);
+      }
+      v.thumb.style.objectFit = fit === 'cover' ? 'cover' : 'contain';
       el.appendChild(v.thumb);
       const rm = document.createElement('button');
       rm.className = 'rm-btn'; rm.textContent = '✕';
@@ -1798,6 +1850,15 @@ function renderVideoStage() {
     tag.className = 'slot-tag';
     tag.textContent = `${i + 1} ${SLOT_NAMES[i]}` + (v ? ` · ${fmtTime(v.end - v.start)}` : '');
     el.appendChild(tag);
+    if (sequential) {
+      const list = videoOrderTaps || videoOrder;
+      if (list.includes(i)) {
+        const badge = document.createElement('span');
+        badge.className = 'slot-order';
+        badge.textContent = `▶ ${list.indexOf(i) + 1}`;
+        el.appendChild(badge);
+      }
+    }
     el.onclick = () => onVideoSlotClick(i);
     stage.appendChild(el);
   });
@@ -1805,6 +1866,16 @@ function renderVideoStage() {
 
 function onVideoSlotClick(i) {
   if (videoBusy || videoLoading) return;
+  if (videoOrderTaps) {
+    if (!videoOrderTaps.includes(i)) videoOrderTaps.push(i);
+    if (videoOrderTaps.length === 4) {
+      videoOrder = videoOrderTaps;
+      videoOrderTaps = null;
+      showToast('✓ 播放順序已設定');
+    }
+    renderVideoStage();
+    return;
+  }
   if (document.getElementById('video-swap').checked) {
     if (videoSwapFrom === null) videoSwapFrom = i;
     else {
@@ -1877,23 +1948,39 @@ async function mergeVideos() {
     return;
   }
 
+  if (videoOrderTaps) { videoOrderTaps = null; renderVideoStage(); }  // unfinished: keep old order
   const mode = document.getElementById('video-mode').value;
   const fit = document.getElementById('video-fit').value;
+  const ig = document.getElementById('video-ratio').value === 'ig';
   const gap = document.getElementById('video-gap').checked ? 4 : 0;
   const hold = Math.max(0.5, Math.min(30, parseFloat(document.getElementById('video-hold').value) || 2));
   const [rw, rh] = videoCellRatio();
-  const cw = parseInt(document.getElementById('video-width').value);
-  const ch = Math.max(2, Math.round(cw * rh / rw / 2) * 2);  // H.264 needs even sizes
+  let cw, ch;
+  if (ig) {
+    cw = (1080 - gap) / 2; ch = (1920 - gap) / 2;  // whole output stays exactly 1080×1920
+  } else {
+    cw = parseInt(document.getElementById('video-width').value);
+    ch = Math.max(2, Math.round(cw * rh / rw / 2) * 2);  // H.264 needs even sizes
+  }
   const W = cw * 2 + gap, H = ch * 2 + gap;
 
-  // Timeline, counted in output frames
-  let cursor = 0;
+  // Timeline, counted in output frames. Each video has one or two play segments.
+  const sequential = mode === 'sequence' || mode === 'seqreplay';
   used.forEach(v => {
     v.frames = Math.max(1, Math.ceil((v.end - v.start) * VIDEO_FPS - 1e-6));
-    v.from = mode === 'sequence' ? cursor : 0;
+    v.segments = [];
+  });
+  let cursor = 0;
+  const playOrder = sequential ? videoOrder.map(i => used.find(u => u.slot === i)).filter(Boolean) : used;
+  playOrder.forEach(v => {
+    v.segments.push({ from: sequential ? cursor : 0, readerIdx: 0 });
     cursor += v.frames;
   });
-  const playFrames = Math.max(...used.map(v => v.from + v.frames));
+  if (mode === 'seqreplay') {
+    const replayAt = cursor + Math.round(0.5 * VIDEO_FPS);  // short black beat, then all four
+    used.forEach(v => v.segments.push({ from: replayAt, readerIdx: 1 }));
+  }
+  const playFrames = Math.max(...used.flatMap(v => v.segments.map(g => g.from + v.frames)));
   const totalFrames = playFrames + Math.round(hold * VIDEO_FPS);
 
   const bar = document.getElementById('video-bar');
@@ -1927,15 +2014,42 @@ async function mergeVideos() {
     output.addVideoTrack(source, { frameRate: VIDEO_FPS });  // video track only, so the file is silent
     await output.start();
 
+    // Tiny scratch canvases: shrinking then enlarging blurs without ctx.filter (missing on Safari)
+    const tiny = document.createElement('canvas');
+    tiny.width = 24; tiny.height = Math.max(2, Math.round(24 * ch / cw));
+    const mid = document.createElement('canvas');
+    mid.width = tiny.width * 5; mid.height = tiny.height * 5;
+    const tinyCtx = tiny.getContext('2d'), midCtx = mid.getContext('2d');
+
+    function drawCell(v, frame, x, y) {
+      if (fit === 'blur') {
+        const sc = Math.max(tiny.width / frame.width, tiny.height / frame.height);
+        tinyCtx.drawImage(frame, (tiny.width - frame.width * sc) / 2, (tiny.height - frame.height * sc) / 2,
+          frame.width * sc, frame.height * sc);
+        midCtx.drawImage(tiny, 0, 0, mid.width, mid.height);
+        ctx.drawImage(mid, x, y, cw, ch);
+        ctx.fillStyle = 'rgba(0,0,0,0.4)'; ctx.fillRect(x, y, cw, ch);
+        ctx.drawImage(frame, x + Math.round((cw - v.dw) / 2), y + Math.round((ch - v.dh) / 2), v.dw, v.dh);
+      } else {
+        ctx.drawImage(frame, x, y, cw, ch);
+      }
+    }
+
     for (const v of used) {
-      const sink = new mb.CanvasSink(v.track, { width: cw, height: ch, fit, poolSize: 2 });
+      let options = { width: cw, height: ch, fit, poolSize: 2 };
+      if (fit === 'blur') {
+        const sc = Math.min(cw / v.width, ch / v.height);  // whole picture, nothing cropped
+        v.dw = Math.round(v.width * sc); v.dh = Math.round(v.height * sc);
+        options = { width: v.dw, height: v.dh, fit: 'fill', poolSize: 2 };
+      }
+      const sink = new mb.CanvasSink(v.track, options);
       const last = await sink.getCanvas(v.end);  // the true final frame, used for freezing
       if (!last) throw new Error(`讀不到第 ${v.slot + 1} 格的最後一幀`);
       v.last = copyCanvas(last.canvas);
       v.current = v.last;
-      v.reader = sink.canvasesAtTimestamps(
+      v.readers = v.segments.map(() => sink.canvasesAtTimestamps(
         (function* () { for (let k = 0; k < v.frames; k++) yield v.start + k / VIDEO_FPS; })()
-      );
+      ));
     }
 
     for (let f = 0; f < totalFrames; f++) {
@@ -1948,15 +2062,21 @@ async function mergeVideos() {
         if (!v) continue;
 
         let frame = null;  // null = stays black
-        if (f >= v.from && f < v.from + v.frames) {
-          const next = (await v.reader.next()).value;
+        const seg = v.segments.find(g => f >= g.from && f < g.from + v.frames);
+        if (seg) {
+          const reader = v.readers[seg.readerIdx];
+          const next = (await reader.next()).value;
           if (next) v.current = next.canvas;
           frame = v.current;
-        } else if (f >= v.from + v.frames) {
-          if (mode === 'freeze') frame = v.last;
+          if (f === seg.from + v.frames - 1) {
+            frame = v.current = copyCanvas(frame);  // keep the picture, free the decoder
+            await reader.return();
+          }
+        } else if (f >= v.segments[v.segments.length - 1].from + v.frames) {
+          if (mode === 'freeze' || mode === 'seqreplay') frame = v.last;
           else if (mode === 'sequence' && f >= playFrames) frame = v.last;
         }
-        if (frame) ctx.drawImage(frame, x, y, cw, ch);
+        if (frame) drawCell(v, frame, x, y);
       }
       await source.add(f / VIDEO_FPS, 1 / VIDEO_FPS);
       if (f % 10 === 0 || f === totalFrames - 1) {
@@ -1981,7 +2101,7 @@ async function mergeVideos() {
     status.textContent = `⚠ 合併失敗：${err.message}`;
     if (output) output.cancel().catch(() => {});
   } finally {
-    for (const v of used) await v.reader?.return();
+    for (const v of used) for (const reader of v.readers || []) await reader.return();
     wakeLock?.release();
     videoBusy = false;
     mergeBtn.disabled = false;
