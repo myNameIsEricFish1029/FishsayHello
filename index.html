@@ -139,6 +139,8 @@ main { flex: 1; display: flex; overflow: hidden; }
 .btn-wmonly:hover { background:rgba(59,91,219,.15); color:#a6b8ff; }
 .btn-editmode { background:transparent; border:1px solid #2ecc71; color:#6fe3a0; }
 .btn-editmode:hover { background:rgba(46,204,113,.15); color:#9bf0c0; }
+.btn-video { background:transparent; border:1px solid #c084fc; color:#d8b4fe; }
+.btn-video:hover { background:rgba(192,132,252,.15); color:#ead5ff; }
 
 /* Canvas Area */
 .canvas-area {
@@ -333,6 +335,34 @@ main { flex: 1; display: flex; overflow: hidden; }
 ::-webkit-scrollbar-thumb { background:var(--border); border-radius:3px; }
 ::-webkit-scrollbar-thumb:hover { background:var(--gold-dim); }
 
+/* ── Video Merge Mode ── */
+.video-settings select, .video-settings input[type=number] {
+  background:var(--surface); border:1px solid var(--border); border-radius:6px;
+  color:var(--text); padding:5px 6px; font-size:12px; outline:none; font-family:'Outfit',sans-serif;
+}
+.video-settings input[type=number] { width:58px; text-align:center; }
+.edit-settings-row.video-settings { display:grid; grid-template-columns:auto minmax(0,240px); }
+.video-stage {
+  display:grid; grid-template-columns:1fr 1fr; gap:4px; flex-shrink:0;
+  width:min(80vw, 360px);
+}
+.video-slot {
+  position:relative; background:#000; border:1px dashed rgba(245,200,66,.4); border-radius:8px;
+  overflow:hidden; cursor:pointer; min-width:0;
+  display:flex; align-items:center; justify-content:center;
+  color:var(--text-dim); font-size:12px; text-align:center; line-height:1.6;
+}
+.video-slot canvas { position:absolute; inset:0; width:100%; height:100%; }
+.video-slot .slot-tag {
+  position:absolute; left:4px; bottom:4px; background:rgba(0,0,0,.65); color:#fff;
+  font-size:10px; padding:1px 6px; border-radius:4px; z-index:1;
+}
+.video-slot .rm-btn { display:flex; }
+.video-slot.swap-selected { outline:3px solid var(--gold); outline-offset:-3px; }
+.video-progress { width:min(80vw, 360px); flex-shrink:0; text-align:center; font-size:12px; color:var(--text-dim); }
+.video-progress progress { width:100%; height:10px; accent-color:var(--gold); }
+#video-result { max-width:100%; max-height:55vh; border-radius:10px; flex-shrink:0; background:#000; }
+
 /* Type Chooser Popup */
 .type-popup {
   position:fixed; z-index:3500; background:var(--surface2); border:1px solid var(--border);
@@ -427,7 +457,7 @@ main { flex: 1; display: flex; overflow: hidden; }
     <circle cx="16" cy="16" r="4.5" fill="#f5c842"/>
     <circle cx="16" cy="16" r="2.5" fill="#0f0f13"/>
   </svg>
-  <div class="logo">拼貼寶 <span>Pokémon Collage Maker · v2.0 (Revision Date:08/27)</span></div>
+  <div class="logo">拼貼寶 <span>Pokémon Collage Maker · v2.1 (Revision Date:12/26)</span></div>
   <button class="sidebar-toggle" onclick="toggleSidebar()" title="設定">☰</button>
 </header>
 
@@ -505,6 +535,7 @@ main { flex: 1; display: flex; overflow: hidden; }
       <button class="btn btn-export" onclick="doExport()">⬇ 匯出拼貼圖 Export</button>
       <button class="btn btn-wmonly" onclick="document.getElementById('wm-only-input').click()">🏷 只加浮水印（上傳完成圖）</button>
       <button class="btn btn-editmode" onclick="openEditMode()">✏️ 編輯完成拼貼圖（取代任一格）</button>
+      <button class="btn btn-video" onclick="openVideoMode()">🎬 合併影片（四宮格）</button>
       <button class="btn btn-clear" onclick="clearAll()">🗑 清除全部 Clear All</button>
     </div>
   </aside>
@@ -619,6 +650,67 @@ main { flex: 1; display: flex; overflow: hidden; }
     <button class="exp-btn exp-btn-close" onclick="closeExportPreview()">✕ 關閉</button>
   </div>
 </div>
+
+<!-- ── Video Merge Mode ── -->
+<div class="edit-overlay" id="video-overlay" style="display:none">
+  <div class="edit-title">🎬 四宮格影片合併（輸出無聲）</div>
+
+  <div class="edit-settings-row video-settings">
+    <label>播放模式</label>
+    <select id="video-mode">
+      <option value="sequence">① 依序播放（播完變黑，最後一起定格）</option>
+      <option value="freeze">② 同時播放，播完定格</option>
+      <option value="black">③ 同時播放，播完黑畫面</option>
+    </select>
+    <label>結尾停留（秒）</label>
+    <input type="number" id="video-hold" min="0.5" max="30" step="0.5" value="2">
+    <label>格子比例</label>
+    <select id="video-ratio" onchange="renderVideoStage()">
+      <option value="auto">自動（依第一部影片）</option>
+      <option value="9:16">9:16</option>
+      <option value="9:20">9:20</option>
+      <option value="3:4">3:4</option>
+      <option value="1:1">1:1</option>
+      <option value="16:9">16:9</option>
+    </select>
+    <label>畫面</label>
+    <select id="video-fit" onchange="renderVideoStage()">
+      <option value="cover">裁切填滿</option>
+      <option value="contain">完整顯示（補黑邊）</option>
+    </select>
+    <label>每格寬度</label>
+    <select id="video-width">
+      <option value="360">360 px</option>
+      <option value="540" selected>540 px</option>
+      <option value="720">720 px</option>
+    </select>
+  </div>
+
+  <div class="gap-row">
+    <label class="toggle-sw"><input type="checkbox" id="video-gap"><span class="sl"></span></label>
+    <span class="toggle-label" style="color:rgba(255,255,255,.7);">格間距 4px</span>
+    <label class="toggle-sw"><input type="checkbox" id="video-swap" onchange="videoSwapFrom=null; renderVideoStage()"><span class="sl"></span></label>
+    <span class="toggle-label" style="color:rgba(255,255,255,.7);">🔀 交換模式</span>
+  </div>
+
+  <div class="video-stage" id="video-stage"></div>
+  <div class="export-tip">💡 點格子選影片（可一次選多部）。依序播放的順序是 1 → 2 → 3 → 4</div>
+
+  <div class="video-progress" id="video-progress" style="display:none">
+    <progress id="video-bar" max="1" value="0"></progress>
+    <div id="video-status"></div>
+  </div>
+
+  <video id="video-result" controls muted playsinline style="display:none"></video>
+
+  <div class="export-actions" style="flex-wrap:wrap; justify-content:center;">
+    <button class="exp-btn exp-btn-save" id="video-merge-btn" onclick="mergeVideos()">▶ 開始合併</button>
+    <button class="exp-btn exp-btn-wm" id="video-dl-btn" style="display:none">⬇ 下載影片</button>
+    <button class="exp-btn exp-btn-wm" id="video-share-btn" style="display:none">📤 分享／儲存</button>
+    <button class="exp-btn exp-btn-close" id="video-close-btn" onclick="closeVideoMode()">✕ 關閉</button>
+  </div>
+</div>
+<input type="file" id="video-input" accept="video/*" style="display:none">
 
 <!-- ── Text Edit Modal ── -->
 <div class="modal-overlay" id="text-modal" style="display:none">
@@ -1632,6 +1724,302 @@ document.addEventListener('drop', e=>{ if(!e.target.closest('.cell')) e.preventD
 
 // Boot
 init();
+</script>
+
+<!-- ── Video Merge (2×2) ── -->
+<script>
+const MB_URL = 'https://cdn.jsdelivr.net/npm/mediabunny@1.66.8/dist/bundles/mediabunny.min.mjs';
+const VIDEO_FPS = 30;
+const SLOT_NAMES = ['左上', '右上', '左下', '右下'];
+
+let videoSlots = [null, null, null, null];  // {input, track, start, end, width, height, thumb}
+let videoPickIdx = 0;
+let videoSwapFrom = null;
+let videoBusy = false;    // exporting
+let videoLoading = false; // reading picked files
+let videoCancel = false;
+let videoResultUrl = null;
+let mbPromise = null;
+
+// Loaded only when first needed, so the photo features never depend on it
+function loadMediabunny() {
+  if (!mbPromise) mbPromise = import(MB_URL).catch(err => { mbPromise = null; throw err; });
+  return mbPromise;
+}
+
+function openVideoMode() {
+  document.getElementById('video-overlay').style.display = 'flex';
+  renderVideoStage();
+}
+
+function closeVideoMode() {
+  if (videoBusy) { videoCancel = true; return; }
+  document.getElementById('video-overlay').style.display = 'none';
+}
+
+function videoCellRatio() {
+  const v = document.getElementById('video-ratio').value;
+  if (v !== 'auto') return v.split(':').map(Number);
+  const first = videoSlots.find(Boolean);
+  return first ? [first.width, first.height] : [9, 16];
+}
+
+function fmtTime(sec) {
+  const s = Math.round(sec);
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+}
+
+function renderVideoStage() {
+  const stage = document.getElementById('video-stage');
+  const [rw, rh] = videoCellRatio();
+  const fit = document.getElementById('video-fit').value;
+  const swapping = document.getElementById('video-swap').checked;
+  stage.innerHTML = '';
+
+  videoSlots.forEach((v, i) => {
+    const el = document.createElement('div');
+    el.className = 'video-slot' + (swapping && videoSwapFrom === i ? ' swap-selected' : '');
+    el.style.aspectRatio = `${rw} / ${rh}`;
+    if (v) {
+      v.thumb.style.objectFit = fit;
+      el.appendChild(v.thumb);
+      const rm = document.createElement('button');
+      rm.className = 'rm-btn'; rm.textContent = '✕';
+      rm.onclick = e => {
+        e.stopPropagation();
+        if (videoBusy) return;
+        videoSlots[i] = null; renderVideoStage();
+      };
+      el.appendChild(rm);
+    } else {
+      el.textContent = '＋ 選影片';
+    }
+    const tag = document.createElement('span');
+    tag.className = 'slot-tag';
+    tag.textContent = `${i + 1} ${SLOT_NAMES[i]}` + (v ? ` · ${fmtTime(v.end - v.start)}` : '');
+    el.appendChild(tag);
+    el.onclick = () => onVideoSlotClick(i);
+    stage.appendChild(el);
+  });
+}
+
+function onVideoSlotClick(i) {
+  if (videoBusy || videoLoading) return;
+  if (document.getElementById('video-swap').checked) {
+    if (videoSwapFrom === null) videoSwapFrom = i;
+    else {
+      [videoSlots[videoSwapFrom], videoSlots[i]] = [videoSlots[i], videoSlots[videoSwapFrom]];
+      videoSwapFrom = null;
+    }
+    renderVideoStage();
+    return;
+  }
+  videoPickIdx = i;
+  const input = document.getElementById('video-input');
+  input.multiple = !videoSlots[i];  // replacing a filled slot takes one file only
+  input.click();
+}
+
+async function readVideo(file) {
+  if (typeof VideoDecoder === 'undefined') throw new Error('瀏覽器不支援影片處理（需 https，iOS 需 16.4 以上）');
+  const mb = await loadMediabunny();
+  const input = new mb.Input({ source: new mb.BlobSource(file), formats: mb.ALL_FORMATS });
+  const track = await input.getPrimaryVideoTrack();
+  if (!track) throw new Error('沒有影像軌');
+  if (!(await track.canDecode())) throw new Error('這個瀏覽器無法解碼此影片格式');
+  const start = Math.max(0, await track.getFirstTimestamp());
+  const end = await track.computeDuration();
+  const width = await track.getDisplayWidth();
+  const height = await track.getDisplayHeight();
+  const sink = new mb.CanvasSink(track, { width: 270, height: Math.round(270 * height / width), fit: 'fill' });
+  const first = await sink.getCanvas(start);
+  if (!first) throw new Error('讀不到畫面');
+  return { input, track, start, end, width, height, thumb: copyCanvas(first.canvas) };
+}
+
+function copyCanvas(src) {
+  const c = document.createElement('canvas');
+  c.width = src.width; c.height = src.height;
+  c.getContext('2d').drawImage(src, 0, 0);
+  return c;
+}
+
+document.getElementById('video-input').addEventListener('change', async function() {
+  const files = [...this.files].slice(0, 4 - videoPickIdx);
+  const from = videoPickIdx;
+  this.value = '';
+  if (!files.length) return;
+  videoLoading = true;
+  const btn = document.getElementById('video-merge-btn');
+  btn.disabled = true;
+  showToast('⏳ 讀取影片中…');
+  let failed = null;
+  for (let k = 0; k < files.length; k++) {
+    try {
+      videoSlots[from + k] = await readVideo(files[k]);
+      renderVideoStage();
+    } catch (err) {
+      console.error(err);
+      failed = `⚠ ${files[k].name}：${err.message}`;
+    }
+  }
+  videoLoading = false;
+  btn.disabled = false;
+  showToast(failed || '✓ 影片已加入');
+});
+
+async function mergeVideos() {
+  if (videoBusy || videoLoading) return;
+  const used = videoSlots.map((v, i) => v && { ...v, slot: i }).filter(Boolean);
+  if (!used.length) { showToast('請先選影片'); return; }
+  if (typeof VideoEncoder === 'undefined') {
+    showToast('⚠ 這個瀏覽器不支援影片編碼，請更新瀏覽器（iOS 需 16.4 以上）');
+    return;
+  }
+
+  const mode = document.getElementById('video-mode').value;
+  const fit = document.getElementById('video-fit').value;
+  const gap = document.getElementById('video-gap').checked ? 4 : 0;
+  const hold = Math.max(0.5, Math.min(30, parseFloat(document.getElementById('video-hold').value) || 2));
+  const [rw, rh] = videoCellRatio();
+  const cw = parseInt(document.getElementById('video-width').value);
+  const ch = Math.max(2, Math.round(cw * rh / rw / 2) * 2);  // H.264 needs even sizes
+  const W = cw * 2 + gap, H = ch * 2 + gap;
+
+  // Timeline, counted in output frames
+  let cursor = 0;
+  used.forEach(v => {
+    v.frames = Math.max(1, Math.ceil((v.end - v.start) * VIDEO_FPS - 1e-6));
+    v.from = mode === 'sequence' ? cursor : 0;
+    cursor += v.frames;
+  });
+  const playFrames = Math.max(...used.map(v => v.from + v.frames));
+  const totalFrames = playFrames + Math.round(hold * VIDEO_FPS);
+
+  const bar = document.getElementById('video-bar');
+  const status = document.getElementById('video-status');
+  const mergeBtn = document.getElementById('video-merge-btn');
+  const closeBtn = document.getElementById('video-close-btn');
+  clearVideoResult();
+  videoBusy = true; videoCancel = false;
+  mergeBtn.disabled = true;
+  closeBtn.textContent = '■ 取消';
+  document.getElementById('video-progress').style.display = '';
+  bar.value = 0; status.textContent = '準備中…';
+
+  let output = null, wakeLock = null;
+  try {
+    try { wakeLock = await navigator.wakeLock?.request('screen'); } catch (e) { /* optional */ }
+    const mb = await loadMediabunny();
+    const codec = await mb.getFirstEncodableVideoCodec(['avc', 'vp9', 'vp8'], { width: W, height: H });
+    if (!codec) throw new Error('這台裝置無法編碼此尺寸，請把每格寬度調小');
+    const isMp4 = codec === 'avc';
+
+    const canvas = document.createElement('canvas');
+    canvas.width = W; canvas.height = H;
+    const ctx = canvas.getContext('2d', { alpha: false });
+
+    output = new mb.Output({
+      format: isMp4 ? new mb.Mp4OutputFormat({ fastStart: 'in-memory' }) : new mb.WebMOutputFormat(),
+      target: new mb.BufferTarget(),
+    });
+    const source = new mb.CanvasSource(canvas, { codec, bitrate: mb.QUALITY_HIGH });
+    output.addVideoTrack(source, { frameRate: VIDEO_FPS });  // video track only, so the file is silent
+    await output.start();
+
+    for (const v of used) {
+      const sink = new mb.CanvasSink(v.track, { width: cw, height: ch, fit, poolSize: 2 });
+      const last = await sink.getCanvas(v.end);  // the true final frame, used for freezing
+      if (!last) throw new Error(`讀不到第 ${v.slot + 1} 格的最後一幀`);
+      v.last = copyCanvas(last.canvas);
+      v.current = v.last;
+      v.reader = sink.canvasesAtTimestamps(
+        (function* () { for (let k = 0; k < v.frames; k++) yield v.start + k / VIDEO_FPS; })()
+      );
+    }
+
+    for (let f = 0; f < totalFrames; f++) {
+      if (videoCancel) break;
+      ctx.fillStyle = '#ffffff'; ctx.fillRect(0, 0, W, H);  // shows through only as the gap
+      for (let i = 0; i < 4; i++) {
+        const x = (i % 2) * (cw + gap), y = Math.floor(i / 2) * (ch + gap);
+        ctx.fillStyle = '#000000'; ctx.fillRect(x, y, cw, ch);
+        const v = used.find(u => u.slot === i);
+        if (!v) continue;
+
+        let frame = null;  // null = stays black
+        if (f >= v.from && f < v.from + v.frames) {
+          const next = (await v.reader.next()).value;
+          if (next) v.current = next.canvas;
+          frame = v.current;
+        } else if (f >= v.from + v.frames) {
+          if (mode === 'freeze') frame = v.last;
+          else if (mode === 'sequence' && f >= playFrames) frame = v.last;
+        }
+        if (frame) ctx.drawImage(frame, x, y, cw, ch);
+      }
+      await source.add(f / VIDEO_FPS, 1 / VIDEO_FPS);
+      if (f % 10 === 0 || f === totalFrames - 1) {
+        bar.value = (f + 1) / totalFrames;
+        status.textContent = `合併中 ${Math.round(bar.value * 100)}%（影片長度 ${fmtTime(totalFrames / VIDEO_FPS)}），請保持此畫面開啟`;
+      }
+    }
+
+    if (videoCancel) {
+      await output.cancel();
+      status.textContent = '已取消';
+    } else {
+      status.textContent = '封裝中…';
+      await output.finalize();
+      const ext = isMp4 ? 'mp4' : 'webm';
+      const blob = new Blob([output.target.buffer], { type: `video/${ext}` });
+      showVideoResult(blob, `collage_video_${mode}.${ext}`);
+      status.textContent = `✓ 完成 ${W} × ${H}，${fmtTime(totalFrames / VIDEO_FPS)}，${(blob.size / 1048576).toFixed(1)} MB`;
+    }
+  } catch (err) {
+    console.error(err);
+    status.textContent = `⚠ 合併失敗：${err.message}`;
+    if (output) output.cancel().catch(() => {});
+  } finally {
+    for (const v of used) await v.reader?.return();
+    wakeLock?.release();
+    videoBusy = false;
+    mergeBtn.disabled = false;
+    closeBtn.textContent = '✕ 關閉';
+  }
+}
+
+function clearVideoResult() {
+  const player = document.getElementById('video-result');
+  player.removeAttribute('src'); player.load();
+  player.style.display = 'none';
+  document.getElementById('video-dl-btn').style.display = 'none';
+  document.getElementById('video-share-btn').style.display = 'none';
+  if (videoResultUrl) URL.revokeObjectURL(videoResultUrl);
+  videoResultUrl = null;
+}
+
+function showVideoResult(blob, filename) {
+  videoResultUrl = URL.createObjectURL(blob);
+  const player = document.getElementById('video-result');
+  player.src = videoResultUrl;
+  player.style.display = '';
+
+  const dl = document.getElementById('video-dl-btn');
+  dl.style.display = '';
+  dl.onclick = () => {
+    const a = document.createElement('a');
+    a.href = videoResultUrl; a.download = filename; a.click();
+  };
+
+  // Phones: the share sheet offers "儲存影片" straight into the photo library
+  const file = new File([blob], filename, { type: blob.type });
+  if (navigator.canShare?.({ files: [file] })) {
+    const share = document.getElementById('video-share-btn');
+    share.style.display = '';
+    share.onclick = () => navigator.share({ files: [file] }).catch(() => {});
+  }
+}
 </script>
 </body>
 </html>
